@@ -97,6 +97,7 @@ NEW SYNOPSIS (for GAP version)
     [-lex] [-rec] [-rtrec] [-wtlex] [-wreath]
     [-cn confnum] [-op] [-mt min_time] [-hf halting_factor]
     [-rk minlen mineqns] [-wd] [-vwd] [-mwd maxwdiffs]
+    [-trace tracefile]
     [-v] [-ve] [-vv] [-silent] groupname
 
 OPTIONS
@@ -123,6 +124,15 @@ OPTIONS
     The equations are sorted into increasing length order
     before output. Only those with lhs up to length maxoplen
     are output. maxoplen=0 means no restriction.
+
+     -trace tracefile
+    Write a proof trace to tracefile: every equation the run
+    installs, together with the rewriting steps that derive it
+    from equations written out earlier, and the list of the
+    equations that survive to the end. See lib/kbtrace.h.
+    The script extract_proof.py, in the package's tools
+    directory, turns the trace into a self-contained proof
+    of the equations that survive.
 
      -mlr   maxlenleft maxlenright
     Only equations with lhs and rhs of lengths at most
@@ -230,6 +240,7 @@ CHANGES TO KBPROG
 #include "fsa.h"
 #include "rws.h"
 #include "definitions.h"
+#include "kbtrace.h"
 
 #define MAXREDUCELENFAC 200
 #define MAXCYCLES 16384
@@ -240,7 +251,7 @@ CHANGES TO KBPROG
   [-mrl maxreducelen] [-v] [-ve] [-vv] [-silent]\n\
   [-lex] [-rec] [-rtrec] [-wtlex] [-wreath]\n\
   [-wd] [-vwd] [-mwd maxwdiffs] [-mt min_time] [-hf halting_factor]\n\
-  [-rk minlen mineqns] [-cn confnum] [-op] groupname\n"
+  [-rk minlen mineqns] [-cn confnum] [-op] [-trace tracefile] groupname\n"
 
 boolean kbm_onintr;   /* set true on interrupt signal */
 static char inf[100], /* name of input file */
@@ -354,6 +365,12 @@ void read_kbprog_command(int argc, char *argv[], rewriting_system *rwsptr)
     }
     else if (strcmp(argv[arg], "-op") == 0) {
       rwsptr->outputprefixes = TRUE;
+    }
+    else if (strcmp(argv[arg], "-trace") == 0) {
+      arg++;
+      if (arg >= argc)
+        badusage();
+      kbtrace_setfile(argv[arg]);
     }
     else if (strcmp(argv[arg], "-rk") == 0) {
       arg++;
@@ -542,8 +559,10 @@ static void output_and_exit_kbprog(rewriting_system *rwsptr)
   int ndiff1, ndiff2;
   reduction_struct rs_rws;
   rs_rws.rws = rwsptr;
-  if (rwsptr->exit_status == 1)
+  if (rwsptr->exit_status == 1) {
+    kbtrace_close(rwsptr);
     exit(rwsptr->exit_status);
+  }
   if (rwsptr->worddiffs) {
     rwsptr->new_wd = 0;
     build_wd_fsa(rwsptr->wd_fsa, rwsptr->new_wd, &rs_rws);
@@ -560,6 +579,7 @@ static void output_and_exit_kbprog(rewriting_system *rwsptr)
     fclose(wfile);
     fsa_clear(rwsptr->wd_fsa);
     tfree(rwsptr->wd_fsa);
+    kbtrace_close(rwsptr);
     if (kbm_print_level > 0) {
       printf("#Halting with %d equations.\n", rwsptr->num_eqns);
       printf("#First word-difference machine with %d states computed.\n",
@@ -580,6 +600,7 @@ static void output_and_exit_kbprog(rewriting_system *rwsptr)
   else {
     if (rwsptr->sorteqns)
       sort_eqns(rwsptr->maxoplen, rwsptr);
+    kbtrace_close(rwsptr);
     wfile = fopen(outf, "w");
     print_kboutput(wfile, rwsptr);
     fclose(wfile);

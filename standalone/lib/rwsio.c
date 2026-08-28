@@ -31,6 +31,7 @@
 #include "fsa.h"
 #include "rws.h"
 #include "externals.h"
+#include "kbtrace.h"
 
 /* Functions defined in this file: */
 
@@ -95,6 +96,11 @@ void initialise_eqns(rewriting_system *rwsptr)
   tmalloc(rwsptr->testword1, gen, rwsptr->maxreducelen + 1);
   tmalloc(rwsptr->testword2, gen, rwsptr->maxreducelen + 1);
   rwsptr->num_eqns = 0;
+  /* Equations get their trace id when they are installed; zeroing the whole
+   * array means a slot that somehow gets read before then shows up as a hole
+   * in the trace rather than as a citation of some unrelated equation. */
+  for (i = 0; i <= rwsptr->maxeqns; i++)
+    rwsptr->eqns[i].pid = 0;
   for (i = 1; i <= rwsptr->num_gens; i++)
     if (rwsptr->inv_of[i]) {
       rwsptr->num_eqns++;
@@ -107,6 +113,9 @@ void initialise_eqns(rewriting_system *rwsptr)
       rwsptr->eqns[rwsptr->num_eqns].done = TRUE;
     }
   rwsptr->num_inveqns = rwsptr->num_eqns;
+  /* The generators, the inverses and the g*inv(g) = 1 equations are all in
+   * place now, which is everything a proof trace needs for its header. */
+  kbtrace_start(rwsptr);
   tmalloc(rwsptr->reduction_fsa, fsa, 1);
   initialise_reduction_fsa(rwsptr);
 }
@@ -114,7 +123,7 @@ void initialise_eqns(rewriting_system *rwsptr)
 /* Read the initial reduction equations and install them. */
 void read_eqns(FILE *rfile, boolean check, rewriting_system *rwsptr)
 {
-  int delim, i, ct, iv;
+  int delim, i, ct, iv, axpid = 0;
   gen *test1 = rwsptr->testword1, *test2 = rwsptr->testword2;
   check_next_char(rfile, '[');
   read_delim(rfile, &delim);
@@ -142,6 +151,8 @@ void read_eqns(FILE *rfile, boolean check, rewriting_system *rwsptr)
     if (genstrlen(test1) != 2 || genstrlen(test2) != 0 ||
         test1[1] != rwsptr->inv_of[test1[0]]) {
       /* this is  NOT an inverse equation, which we already know about. */
+      if (kbtrace_on)
+        axpid = kbtrace_axiom(test1, test2);
       if ((iv = insert(&(rwsptr->eqns[rwsptr->num_eqns + 1].lhs),
                        &(rwsptr->eqns[rwsptr->num_eqns + 1].rhs), rwsptr)) >
           0) {
@@ -158,6 +169,17 @@ void read_eqns(FILE *rfile, boolean check, rewriting_system *rwsptr)
             exit(1);
           }
           rwsptr->eqns[rwsptr->num_eqns].done = FALSE;
+          if (kbtrace_on) {
+            /* insert() may have swapped or cancelled, so what got stored is
+             * the axiom seen through whatever it did. */
+            char origin[64];
+            kbtrace_begin();
+            kbtrace_step_pid(axpid, 0, 1);
+            sprintf(origin, "norm(%d)", axpid);
+            rwsptr->eqns[rwsptr->num_eqns].pid = kbtrace_new_eqn(
+                rwsptr, origin, rwsptr->eqns[rwsptr->num_eqns].lhs,
+                rwsptr->eqns[rwsptr->num_eqns].rhs);
+          }
           rwsptr->eqn_no[ct] = rwsptr->num_eqns;
         }
       }

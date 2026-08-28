@@ -10,6 +10,7 @@
 #include "fsa.h"
 #include "rws.h"
 #include "externals.h"
+#include "kbtrace.h"
 
 static unsigned rk_prime_constants[] = {
     20011,  60013,   120011,  200003,  300007,  400009,   500009,
@@ -247,6 +248,8 @@ restart:
         ptr1 += longer;
       }
       len -= genstrlen(rwsptr->eqns[subrelno].lhs);
+      if (kbtrace_recording)
+        kbtrace_rewrite(rwsptr->eqns[subrelno].pid, len);
       midwd = w + len - 1;
       ptr = midwd;
       while (*(++ptr2) != 0)

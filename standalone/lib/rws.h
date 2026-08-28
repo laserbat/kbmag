@@ -37,6 +37,9 @@ typedef struct {
   boolean done;       /* true if equation has been handled on a earlier run */
   boolean changed;    /* true if changed during tidying up */
   boolean eliminated; /* true if eliminated during tidying up */
+  int pid;            /* persistent identifier, for proof tracing - see
+                       * kbtrace.h.  Unused, and left at 0, unless kbprog was
+                       * asked for a trace. */
 } reduction_equation;
 
 typedef struct {

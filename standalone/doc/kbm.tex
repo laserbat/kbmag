@@ -7,7 +7,8 @@
 [-mo <maxoverlaplen>]'\\
 '| || || || || || || |[-sort <maxoplen>] [-v] [-ve] [-silent]\
 [-rk <minlen> <mineqns>]'\\
-'| || || || || || || |[-lex] [-rec] [-rtrec] [-cn <confnum>] <monoidname>'
+'| || || || || || || |[-lex] [-rec] [-rtrec] [-cn <confnum>]\
+[-trace <tracefile>] <monoidname>'
 
 The program 'kbprog' has zillions of options. Only those that are relevant
 to its use as a stand-alone Knuth--Bendix program on monoids are listed here.
@@ -179,6 +180,20 @@ This option can also be set as a field in the input file.
 The syntax for this is
 
 'RabinKarp \:= [<minlen>,<mineqns>]'
+\item[|-trace| <tracefile>] | |\newline
+Write a proof trace to <tracefile>. Every equation the run installs is
+recorded there, together with the rewriting steps that derive it from
+equations recorded before it, and the file ends with the list of the
+equations that survive to the end of the run. Following the citations back
+gives a proof, from the axioms of the presentation alone, of any equation
+the run produced; the script 'extract_proof.py' in the package's 'tools'
+directory does that for the equations that survive, and writes the proof out
+in a form the checker 'check_proof.py' beside it reads. See 'lib/kbtrace.h' for the format of the
+trace itself.
+
+The trace is a record of one run, so if |-r| or |-ro| was used, the
+equations read in are recorded as assumptions rather than being traced back
+to the presentation. Coset systems ('kbprogcos') cannot be traced.
 \item[|-v |]
 The verbose option. Regular reports on the current number of equations, etc. are
 output. This is to be recommended for interactive use.

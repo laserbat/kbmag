@@ -14,6 +14,7 @@
 #include "fsa.h"
 #include "rws.h"
 #include "externals.h"
+#include "kbtrace.h"
 
 /* Functions defined in this file: */
 
@@ -69,6 +70,8 @@ int rws_reduce(gen *w, reduction_struct *rs_rws)
         /* To save time when length is getting out of control */
       }
       len -= genstrlen(eqn->lhs);
+      if (kbtrace_recording)
+        kbtrace_rewrite(eqn->pid, len);
       midwd = w + len - 1;
       ptr = midwd;
       while (*(++ptr2) != 0)
@@ -165,6 +168,8 @@ restart:
          * would abort the whole run, silently. */
       }
       len -= genstrlen(eqn->lhs);
+      if (kbtrace_recording)
+        kbtrace_rewrite(eqn->pid, len);
       midwd = w + len - 1;
       ptr = midwd;
       while (*(++ptr2) != 0)

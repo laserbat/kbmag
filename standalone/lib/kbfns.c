@@ -15,6 +15,7 @@
 #include "fsa.h"
 #include "rws.h"
 #include "externals.h"
+#include "kbtrace.h"
 
 #define MAXREDUCELEN 32767
 #define MAXREDUCELENFAC 200
@@ -452,6 +453,8 @@ int insert(gen **lhs, gen **rhs, rewriting_system *rwsptr)
   gen *ptr1, *ptr2, *t1, *t2, *ts, *ptre1, *ptre2, *u1, *u2, *ptrc2a, *ptrc2b;
   int *inv = rwsptr->inv_of;
 
+  if (kbtrace_on)
+    kbtrace_insert_begin();
   ptr1 = rwsptr->testword1;
   ptr2 = rwsptr->testword2;
   if (genstrcmp(ptr1, ptr2) == 0)
@@ -459,8 +462,11 @@ int insert(gen **lhs, gen **rhs, rewriting_system *rwsptr)
   ptre1 = ptr1 + genstrlen(ptr1);
   ptre2 = ptr2 + genstrlen(ptr2);
   while (ptr1 < ptre1)
-    if (*ptr1 == *ptr2 && inv[*ptr1])
+    if (*ptr1 == *ptr2 && inv[*ptr1]) {
+      if (kbtrace_on)
+        kbtrace_insert_prefix(*ptr1);
       *(ptr1++) = *(ptr2++) = 0;
+    }
     else
       break;
   if (ptr1 == ptre1 && ptr2 == ptre2)
@@ -469,12 +475,16 @@ int insert(gen **lhs, gen **rhs, rewriting_system *rwsptr)
     while (ptre1 > ptr1 && ptre2 > ptr2 &&
            *(ptre1 - 1) == *(ptre2 - 1) &&
            (inv[*(ptre1 - 1)] || *(ptre1 - 1) == rwsptr->separator)) {
+      if (kbtrace_on)
+        kbtrace_insert_suffix(*(ptre1 - 1));
       ptre1--;
       ptre2--;
     }
   t1 = ptr1;
   t2 = ptr2;
   *ptre1 = *ptre2 = '\0';
+  if (kbtrace_on)
+    kbtrace_insert_stripped(ptre1 - t1, ptre2 - t2);
 
   /* Common prefixes and suffixes have now been stripped.
    * Now make t1 the larger.  */
@@ -483,6 +493,8 @@ int insert(gen **lhs, gen **rhs, rewriting_system *rwsptr)
   else
     bigger = 1;
   if (bigger == 2) {
+    if (kbtrace_on)
+      kbtrace_insert_swap();
     ts = t1;
     t1 = t2;
     t2 = ts;
@@ -496,6 +508,8 @@ int insert(gen **lhs, gen **rhs, rewriting_system *rwsptr)
       if (inv[*(ptre1 - 1)] == 0)
         break;
       ptre1--;
+      if (kbtrace_on)
+        kbtrace_insert_transfer(*ptre1, ptre1 - t1);
       *ptre2 = inv[*ptre1];
       *ptre1 = '\0';
       *(++ptre2) = '\0';
@@ -503,6 +517,8 @@ int insert(gen **lhs, gen **rhs, rewriting_system *rwsptr)
     if (genstrlen(t1) == genstrlen(t2) + 2 && t2[0] && t1[0] > t2[0] &&
         inv[*(ptre1 - 1)]) {
       ptre1--;
+      if (kbtrace_on)
+        kbtrace_insert_transfer(*ptre1, ptre1 - t1);
       *ptre2 = inv[*ptre1];
       *ptre1 = '\0';
       *(++ptre2) = '\0';
@@ -681,11 +697,21 @@ void consider(int k, int l, rewriting_system *rwsptr)
       /* Now reduce rwsptr->testword1 and rwsptr->testword2,
        * using the current relations, and then install
        * them if they are different. */
-      if (reduce_word(tw1, &rs_rws) == -1) {
+      if (kbtrace_on)
+        kbtrace_red_begin(0);
+      r = reduce_word(tw1, &rs_rws);
+      if (kbtrace_on)
+        kbtrace_red_end();
+      if (r == -1) {
         rwsptr->exit_status = 1;
         return;
       }
-      if (reduce_word(tw2, &rs_rws) == -1) {
+      if (kbtrace_on)
+        kbtrace_red_begin(1);
+      r = reduce_word(tw2, &rs_rws);
+      if (kbtrace_on)
+        kbtrace_red_end();
+      if (r == -1) {
         rwsptr->exit_status = 1;
         return;
       }
@@ -717,6 +743,23 @@ void consider(int k, int l, rewriting_system *rwsptr)
           rwsptr->num_eqns++;
           rwsptr->tot_eqns++;
           rwsptr->eqns[ne1].done = FALSE;
+          if (kbtrace_on) {
+            /* The overlap word has lhs of eqn k at 0 and lhs of eqn l at
+             * midwd - testwd1.  Undoing the first reduction takes us back to
+             * the overlap rewritten by l; undoing that step and applying k
+             * instead gives the word the second reduction started from.
+             */
+            char origin[64];
+            kbtrace_begin();
+            kbtrace_add_red(0, TRUE);
+            kbtrace_step(rwsptr, l, midwd - testwd1, -1);
+            kbtrace_step(rwsptr, k, 0, 1);
+            kbtrace_add_red(1, FALSE);
+            sprintf(origin, "ovl(%d,%d)", rwsptr->eqns[k].pid,
+                    rwsptr->eqns[l].pid);
+            rwsptr->eqns[ne1].pid = kbtrace_new_eqn(
+                rwsptr, origin, rwsptr->eqns[ne1].lhs, rwsptr->eqns[ne1].rhs);
+          }
           if (ne1 >= rwsptr->maxeqns) {
             if (kbm_print_level > 0)
               printf("#Maximum number of equations exceeded.\n");
@@ -755,6 +798,8 @@ int tidyup(int crelno, rewriting_system *rwsptr)
   boolean moving, retain, red, some_changed;
   gen **newlhs, **newrhs, *testword1 = rwsptr->testword1,
                           *testword2 = rwsptr->testword2;
+  int *newpid = 0;
+  int rres; /* return value of reduce_word */
   reduction_equation **eqn = &(rwsptr->eqns);
   reduction_struct rs_rws;
   rs_rws.rws = rwsptr;
@@ -767,6 +812,8 @@ repeat:
                                                         i <= rwsptr->num_eqns;
                                                         i++)(*eqn)[i]
           .changed = (*eqn)[i].eliminated = FALSE;
+  if (kbtrace_on)
+    tmalloc(newpid, int, rwsptr->num_eqns + 1);
   nnum_eqns = 0;
   moving = FALSE;
   some_changed = FALSE;
@@ -777,10 +824,21 @@ repeat:
     genstrcpy(testword2, (*eqn)[i].rhs);
     iv = 0;
     red = check_reduce_word(testword1, i, rwsptr);
+    if (kbtrace_on) {
+      /* the LHS is left alone in this branch, so its half of the
+       * derivation is empty */
+      kbtrace_red_begin(0);
+      kbtrace_red_end();
+    }
     if (red) {
       /* LHS is irreducible by other (*eqn) */
       retain = TRUE;
-      if (reduce_word(testword2, &rs_rws) == -1) {
+      if (kbtrace_on)
+        kbtrace_red_begin(1);
+      rres = reduce_word(testword2, &rs_rws);
+      if (kbtrace_on)
+        kbtrace_red_end();
+      if (rres == -1) {
         rwsptr->exit_status = 1;
         return -1;
       }
@@ -794,11 +852,21 @@ repeat:
     }
     else {
       /* LHS can be reduced using other equations */
-      if (reduce_word(testword1, &rs_rws) == -1) {
+      if (kbtrace_on)
+        kbtrace_red_begin(0);
+      rres = reduce_word(testword1, &rs_rws);
+      if (kbtrace_on)
+        kbtrace_red_end();
+      if (rres == -1) {
         rwsptr->exit_status = 1;
         return -1;
       }
-      if (reduce_word(testword2, &rs_rws) == -1) {
+      if (kbtrace_on)
+        kbtrace_red_begin(1);
+      rres = reduce_word(testword2, &rs_rws);
+      if (kbtrace_on)
+        kbtrace_red_end();
+      if (rres == -1) {
         rwsptr->exit_status = 1;
         return -1;
       }
@@ -817,6 +885,19 @@ repeat:
       retain = iv > 0;
       if (iv < 0)
         rwsptr->lostinfo = TRUE;
+      if (kbtrace_on && retain) {
+        /* Both sides were rewritten from the two sides of equation i, so
+         * running the LHS derivation backwards, then equation i, then the
+         * RHS derivation, takes one new side to the other.
+         */
+        char origin[64];
+        kbtrace_begin();
+        kbtrace_add_red(0, TRUE);
+        kbtrace_step(rwsptr, i, 0, 1);
+        kbtrace_add_red(1, FALSE);
+        sprintf(origin, "simp(%d)", (*eqn)[i].pid);
+        newpid[i] = kbtrace_new_eqn(rwsptr, origin, newlhs[i], newrhs[i]);
+      }
     }
     if (retain) {
       lenl = genstrlen(testword1);
@@ -842,6 +923,8 @@ repeat:
           fflush(stdout);
           tfree((*eqn)[i].lhs) tfree((*eqn)[i].rhs)(*eqn)[i].lhs = newlhs[i];
           (*eqn)[i].rhs = newrhs[i];
+          if (kbtrace_on)
+            (*eqn)[i].pid = newpid[i];
         }
         if (moving)
         /* "moving" means that some previous
@@ -852,6 +935,7 @@ repeat:
           (*eqn)[nnum_eqns].lhs = (*eqn)[i].lhs;
           (*eqn)[nnum_eqns].rhs = (*eqn)[i].rhs;
           (*eqn)[nnum_eqns].done = (*eqn)[i].done;
+          (*eqn)[nnum_eqns].pid = (*eqn)[i].pid;
           (*eqn)[i].lhs = (*eqn)[i].rhs = 0;
           (*eqn)[i].done = FALSE;
         }
@@ -879,7 +963,8 @@ repeat:
     rwsptr->halting = TRUE;
     rwsptr->exit_status = 2;
   }
-  tfree(newlhs) tfree(newrhs) if (moving || some_changed || rwsptr->rk_on)
+  tfree(newlhs) tfree(newrhs)
+      tfree(newpid) if (moving || some_changed || rwsptr->rk_on)
   {
     rwsptr->tot_eqns -= (rwsptr->num_eqns - nnum_eqns);
     rwsptr->num_eqns = nnum_eqns;
@@ -1408,7 +1493,7 @@ int compare(gen *w1, gen *w2, rewriting_system *rwsptr)
 int conf_check(rewriting_system *rwsptr)
 {
   int i, st, la, la2, lb, r, iv, beta[MAXREDUCELEN], betar, y[MAXREDUCELEN],
-      num_neweqns = 0, mol, pl, n;
+      num_neweqns = 0, mol, pl, n, rres;
   gen *w, *wa, *wb, *wx, *we, *testword1 = rwsptr->testword1,
                               *testword2 = rwsptr->testword2;
   int **table = rwsptr->reduction_fsa->table->table_data_ptr;
@@ -1482,11 +1567,21 @@ int conf_check(rewriting_system *rwsptr)
         genstrcpy(testword2, rwsptr->eqns[i].lhs);
         wx = testword2 + la - lb + r;
         genstrcpy(wx, rwsptr->eqns[-betar].rhs);
-        if (reduce_word(testword1, &rs_rws) == -1) {
+        if (kbtrace_on)
+          kbtrace_red_begin(0);
+        rres = reduce_word(testword1, &rs_rws);
+        if (kbtrace_on)
+          kbtrace_red_end();
+        if (rres == -1) {
           rwsptr->exit_status = 1;
           return -1;
         }
-        if (reduce_word(testword2, &rs_rws) == -1) {
+        if (kbtrace_on)
+          kbtrace_red_begin(1);
+        rres = reduce_word(testword2, &rs_rws);
+        if (kbtrace_on)
+          kbtrace_red_end();
+        if (rres == -1) {
           rwsptr->exit_status = 1;
           return -1;
         }
@@ -1515,6 +1610,23 @@ int conf_check(rewriting_system *rwsptr)
             printbuffer(stdout);
           }
           rwsptr->eqns[++rwsptr->num_eqns].done = FALSE;
+          if (kbtrace_on) {
+            /* The overlap word is lhs of eqn i followed by the last r
+             * generators of the lhs of eqn -betar; testword1 came from
+             * rewriting it with eqn i, testword2 with eqn -betar.
+             */
+            char origin[64];
+            kbtrace_begin();
+            kbtrace_add_red(0, TRUE);
+            kbtrace_step(rwsptr, i, 0, -1);
+            kbtrace_step(rwsptr, -betar, la - lb + r, 1);
+            kbtrace_add_red(1, FALSE);
+            sprintf(origin, "cnf(%d,%d)", rwsptr->eqns[i].pid,
+                    rwsptr->eqns[-betar].pid);
+            rwsptr->eqns[rwsptr->num_eqns].pid = kbtrace_new_eqn(
+                rwsptr, origin, rwsptr->eqns[rwsptr->num_eqns].lhs,
+                rwsptr->eqns[rwsptr->num_eqns].rhs);
+          }
           num_neweqns++;
           if (num_neweqns >= rwsptr->tidyint ||
               rwsptr->num_eqns == rwsptr->maxeqns) {
@@ -1595,6 +1707,7 @@ void sort_eqns(int n, rewriting_system *rwsptr)
   int i, l, ct, maxl;
 
   gen **newlhs, **newrhs;
+  int *newpid;
   boolean *newdone;
 
   maxl = 0;
@@ -1612,7 +1725,8 @@ void sort_eqns(int n, rewriting_system *rwsptr)
     n = maxl;
   tmalloc(newlhs, gen *, rwsptr->num_eqns + 1)
       tmalloc(newrhs, gen *, rwsptr->num_eqns + 1)
-          tmalloc(newdone, boolean, rwsptr->num_eqns + 1) ct = 0;
+          tmalloc(newdone, boolean, rwsptr->num_eqns + 1)
+              tmalloc(newpid, int, rwsptr->num_eqns + 1) ct = 0;
   for (l = 1; l <= n; l++)
     /* Find equations of which LHS has length i */
     for (i = 1; i <= rwsptr->num_eqns; i++)
@@ -1620,6 +1734,7 @@ void sort_eqns(int n, rewriting_system *rwsptr)
         newlhs[++ct] = rwsptr->eqns[i].lhs;
         newrhs[ct] = rwsptr->eqns[i].rhs;
         newdone[ct] = rwsptr->eqns[i].done;
+        newpid[ct] = rwsptr->eqns[i].pid;
       }
   /* and free the rest */
   for (i = 1; i <= rwsptr->num_eqns; i++)
@@ -1628,14 +1743,16 @@ void sort_eqns(int n, rewriting_system *rwsptr)
       tfree(rwsptr->eqns[i].rhs);
     }
 
-  for (i = 1; i <= rwsptr->num_eqns; i++) {
+  for (i = 1; i <= ct; i++) {
     rwsptr->eqns[i].lhs = newlhs[i];
     rwsptr->eqns[i].rhs = newrhs[i];
     rwsptr->eqns[i].done = newdone[i];
+    rwsptr->eqns[i].pid = newpid[i];
   }
   tfree(newlhs);
   tfree(newrhs);
   tfree(newdone);
+  tfree(newpid);
   rwsptr->num_eqns = ct;
   build_quicktable(rwsptr);
   build_fulltable(rwsptr);
@@ -1653,6 +1770,7 @@ int type_sort_eqns(int x, rewriting_system *rwsptr)
 {
   int i, ct, ret;
   gen **newlhs, **newrhs;
+  int *newpid;
   boolean *newdone;
   int ne = rwsptr->num_eqns;
   reduction_equation *eqn = rwsptr->eqns;
@@ -1660,7 +1778,7 @@ int type_sort_eqns(int x, rewriting_system *rwsptr)
   int sep = rwsptr->separator;
 
   tmalloc(newlhs, gen *, ne + 1) tmalloc(newrhs, gen *, ne + 1)
-      tmalloc(newdone, boolean, ne + 1) ct = 0;
+      tmalloc(newdone, boolean, ne + 1) tmalloc(newpid, int, ne + 1) ct = 0;
   ret = 0;
   /* First find equations already done */
   for (i = 1; i <= ne; i++) {
@@ -1669,6 +1787,7 @@ int type_sort_eqns(int x, rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
   ret = ct;
@@ -1679,6 +1798,7 @@ int type_sort_eqns(int x, rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
   /* Next the G-generator equations */
@@ -1688,6 +1808,7 @@ int type_sort_eqns(int x, rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
   /* And finally the H-generator equations */
@@ -1697,17 +1818,20 @@ int type_sort_eqns(int x, rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
 
-  for (i = 1; i <= ne; i++) {
+  for (i = 1; i <= ct; i++) {
     eqn[i].lhs = newlhs[i];
     eqn[i].rhs = newrhs[i];
     eqn[i].done = newdone[i];
+    eqn[i].pid = newpid[i];
   }
   tfree(newlhs);
   tfree(newrhs);
   tfree(newdone);
+  tfree(newpid);
   build_quicktable(rwsptr);
   return ret;
 }
@@ -1723,6 +1847,7 @@ void type_sort_eqns_final(rewriting_system *rwsptr)
   int i, ct;
 
   gen **newlhs, **newrhs;
+  int *newpid;
   boolean *newdone;
   int ne = rwsptr->num_eqns;
   reduction_equation *eqn = rwsptr->eqns;
@@ -1730,7 +1855,7 @@ void type_sort_eqns_final(rewriting_system *rwsptr)
   int sep = rwsptr->separator;
 
   tmalloc(newlhs, gen *, ne + 1) tmalloc(newrhs, gen *, ne + 1)
-      tmalloc(newdone, boolean, ne + 1) ct = 0;
+      tmalloc(newdone, boolean, ne + 1) tmalloc(newpid, int, ne + 1) ct = 0;
   /* First find equations with lhs starting with '_H' */
   for (i = 1; i <= ne; i++) {
     eqni = eqn[i];
@@ -1738,6 +1863,7 @@ void type_sort_eqns_final(rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
 
@@ -1748,6 +1874,7 @@ void type_sort_eqns_final(rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
   /* And finally the H-generator equations */
@@ -1757,17 +1884,20 @@ void type_sort_eqns_final(rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
 
-  for (i = 1; i <= ne; i++) {
+  for (i = 1; i <= ct; i++) {
     eqn[i].lhs = newlhs[i];
     eqn[i].rhs = newrhs[i];
     eqn[i].done = newdone[i];
+    eqn[i].pid = newpid[i];
   }
   tfree(newlhs);
   tfree(newrhs);
   tfree(newdone);
+  tfree(newpid);
   rwsptr->num_eqns = ct;
   build_quicktable(rwsptr);
   build_fulltable(rwsptr);
@@ -1786,10 +1916,11 @@ void typelength_sort_eqns(int n, rewriting_system *rwsptr)
 {
   int i, l, ct, maxl;
   gen *lhs, **newlhs, **newrhs;
+  int *newpid;
   boolean *newdone;
   int ne = rwsptr->num_eqns;
   reduction_equation *eqn = rwsptr->eqns;
-  reduction_equation eqni = {0,0,0,0,0};
+  reduction_equation eqni = {0};
   int sep = rwsptr->separator;
 
   maxl = 0;
@@ -1809,7 +1940,7 @@ void typelength_sort_eqns(int n, rewriting_system *rwsptr)
   if (n == 0 || n > maxl)
     n = maxl;
   tmalloc(newlhs, gen *, ne + 1) tmalloc(newrhs, gen *, ne + 1)
-      tmalloc(newdone, boolean, ne + 1) ct = 0;
+      tmalloc(newdone, boolean, ne + 1) tmalloc(newpid, int, ne + 1) ct = 0;
   /* First the coset equations */
   for (l = 1; l <= n; l++)
     /* Find equations of which LHS has length i */
@@ -1820,6 +1951,7 @@ void typelength_sort_eqns(int n, rewriting_system *rwsptr)
         newlhs[++ct] = lhs;
         newrhs[ct] = eqni.rhs;
         newdone[ct] = eqni.done;
+        newpid[ct] = eqni.pid;
       }
     }
   /* Now the G-generator equations */
@@ -1832,6 +1964,7 @@ void typelength_sort_eqns(int n, rewriting_system *rwsptr)
         newlhs[++ct] = eqni.lhs;
         newrhs[ct] = eqni.rhs;
         newdone[ct] = eqni.done;
+        newpid[ct] = eqni.pid;
       }
     }
   /* And finally the H-generator equations */
@@ -1844,6 +1977,7 @@ void typelength_sort_eqns(int n, rewriting_system *rwsptr)
         newlhs[++ct] = eqni.lhs;
         newrhs[ct] = eqni.rhs;
         newdone[ct] = eqni.done;
+        newpid[ct] = eqni.pid;
       }
     }
 
@@ -1857,14 +1991,16 @@ void typelength_sort_eqns(int n, rewriting_system *rwsptr)
     }
   }
 
-  for (i = 1; i <= rwsptr->num_eqns; i++) {
+  for (i = 1; i <= ct; i++) {
     eqn[i].lhs = newlhs[i];
     eqn[i].rhs = newrhs[i];
     eqn[i].done = newdone[i];
+    eqn[i].pid = newpid[i];
   }
   tfree(newlhs);
   tfree(newrhs);
   tfree(newdone);
+  tfree(newpid);
   rwsptr->num_eqns = ct;
   build_quicktable(rwsptr);
   build_fulltable(rwsptr);
@@ -1888,6 +2024,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
   boolean *nwd = rwsptr->new_wd;
 
   gen **newlhs, **newrhs;
+  int *newpid;
   boolean *newdone;
   double r;
 
@@ -1905,7 +2042,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
       newmaxeqns = ne * (1 + r) / 2;
   }
   tmalloc(newlhs, gen *, ne + 1) tmalloc(newrhs, gen *, ne + 1)
-      tmalloc(newdone, boolean, ne + 1) ct = 0;
+      tmalloc(newdone, boolean, ne + 1) tmalloc(newpid, int, ne + 1) ct = 0;
   /* Find equations that are already done */
   for (i = 1; i <= ne; i++) {
     eqni = eqn[i];
@@ -1913,6 +2050,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
   ret = ct;
@@ -1923,6 +2061,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
       newlhs[++ct] = eqni.lhs;
       newrhs[ct] = eqni.rhs;
       newdone[ct] = eqni.done;
+      newpid[ct] = eqni.pid;
     }
   }
   /* Now take the rest. */
@@ -1933,6 +2072,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
         newlhs[++ct] = eqni.lhs;
         newrhs[ct] = eqni.rhs;
         newdone[ct] = eqni.done;
+        newpid[ct] = eqni.pid;
       }
     }
     for (i = 1; i <= ne; i++) {
@@ -1941,6 +2081,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
         newlhs[++ct] = eqni.lhs;
         newrhs[ct] = eqni.rhs;
         newdone[ct] = eqni.done;
+        newpid[ct] = eqni.pid;
       }
     }
     for (i = 1; i <= ne; i++) {
@@ -1949,6 +2090,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
         newlhs[++ct] = eqni.lhs;
         newrhs[ct] = eqni.rhs;
         newdone[ct] = eqni.done;
+        newpid[ct] = eqni.pid;
       }
     }
   }
@@ -1959,6 +2101,7 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
         newlhs[++ct] = eqni.lhs;
         newrhs[ct] = eqni.rhs;
         newdone[ct] = eqni.done;
+        newpid[ct] = eqni.pid;
         if (rwsptr->hadmaxeqns && ct >= newmaxeqns) {
           if (kbm_print_level > 0)
             printf("Keeping only %d equations.\n", ct);
@@ -1974,14 +2117,16 @@ int wd_sort_eqns(int x, rewriting_system *rwsptr)
         }
       }
     }
-  for (i = 1; i <= ne; i++) {
+  for (i = 1; i <= ct; i++) {
     eqn[i].lhs = newlhs[i];
     eqn[i].rhs = newrhs[i];
     eqn[i].done = newdone[i];
+    eqn[i].pid = newpid[i];
   }
   tfree(newlhs);
   tfree(newrhs);
   tfree(newdone);
+  tfree(newpid);
   build_quicktable(rwsptr);
   return ret;
 }
