@@ -68,6 +68,18 @@ check-standalone: all
 	# k36 used to abort silently, without producing output - see issue #34
 	cd standalone/kb_data; ../../$(BINDIR)/kbprog -silent k36; \
 		test -f k36.kbprog; rm k36.*
+	# the trace, and the proof tools/extract_proof.py gets out of it
+	if command -v python3 > /dev/null 2>&1; then \
+		cd standalone/kb_data; ( set -e; \
+		for f in a4monoid f25monoid torus; do \
+			../../$(BINDIR)/kbprog -silent -trace $$f.trace $$f; \
+			python3 ../../tools/extract_proof.py $$f.trace \
+				-o $$f.proof; \
+			python3 ../../tools/check_proof.py $$f.proof | \
+				grep -q 'all steps valid'; \
+		done ); \
+		st=$$?; rm -f a4monoid.* f25monoid.* torus.*; exit $$st; \
+	else echo "no python3 - skipping the proof-trace check"; fi
 	cd standalone/ag_data; ../../$(BINDIR)/autgroup 235; \
 		../../$(BINDIR)/fsacount 235.wa; rm 235.*
 	cd standalone/subgp_data; ../../$(BINDIR)/autcos -p ab2; \

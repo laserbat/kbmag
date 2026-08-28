@@ -8,6 +8,7 @@
 
 *.gcno
 *.gcov
+__pycache__/
 
 # Output of the standalone programs, which is written next to the sample
 # input. Every file tracked in these directories has no suffix, apart from

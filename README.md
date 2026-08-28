@@ -92,6 +92,16 @@ homepage at
   <https://gap-packages.github.io/kbmag/>
 
 
+## Proofs from a Knuth-Bendix run
+
+The stand-alone `kbprog` can record its reasoning as it goes: `kbprog -trace
+FILE name` writes down every equation the run installs, together with the
+rewriting steps that derive it from the equations before it.
+`tools/extract_proof.py` turns such a trace into a self-contained proof of the
+rules of the rewriting system the run ended with, and `tools/check_proof.py`
+checks one. See `tools/README.md`.
+
+
 ## Maintenance, bug reports and feature requests
 
 kbmag was written by Derek Holt, and is now maintained by the GAP Team.
